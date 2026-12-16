@@ -1,10 +1,11 @@
 import evdev
 import sqlite3
 import requests
+import time
 from datetime import datetime
 import subprocess
 
-TELEGRAM_TOKEN = "8519271882:AAGn1dpMW6innTensPujhdN7YUyDoL3j1Dk"
+TELEGRAM_TOKEN = "TOKEN_BURAYA"
 CHAT_ID = "8682292456"
 
 def telegram_bildirim(mesaj):
@@ -33,9 +34,10 @@ conn.commit()
 def okuyucu_bul():
     cihazlar = [evdev.InputDevice(path) for path in evdev.list_devices()]
     for cihaz in cihazlar:
-        if 'usb' in cihaz.name.lower() or 'hid' in cihaz.name.lower() or 'reader' in cihaz.name.lower():
+        ad = cihaz.name.lower()
+        if 'sycreader' in ad or 'rfid' in ad or 'syc id' in ad:
             return cihaz
-    return cihazlar[0] if cihazlar else None
+    return None
 
 KARAKTERLER = {
     2:'1', 3:'2', 4:'3', 5:'4', 6:'5',
@@ -79,7 +81,7 @@ def kaydet(kart_id):
         c.execute('INSERT INTO kayitlar (kart_id, personel_adi, tarih, saat, tip) VALUES (?,?,?,?,?)',
                   (kart_id, ad, tarih, saat, tip))
         conn.commit()
-        print(f'{tip}: {ad} - {tarih} {saat}')
+        print(f'{tip}: {ad} - {tarih} {saat}', flush=True)
         emoji = "✅" if tip == "GIRIS" else "🚪"
         telegram_bildirim(f"{emoji} {ad}\n📋 {tip}\n🕐 {saat}\n📅 {tarih}")
         try:
@@ -102,7 +104,7 @@ def kaydet(kart_id):
         son_zaman = datetime.strptime(f'{son_kayit[0]} {son_kayit[1]}', '%Y-%m-%d %H:%M:%S')
         fark = (datetime.now() - son_zaman).total_seconds()
         if fark < 30:
-            print(f'Çok hızlı okutuldu, bekleniyor... ({int(30-fark)} sn)')
+            print(f'Çok hızlı okutuldu, bekleniyor... ({int(30-fark)} sn)', flush=True)
             try:
                 with open('/tmp/puantaj_ekran', 'w') as f:
                     f.write(f'{ad}|UYARI\n')
@@ -118,7 +120,7 @@ def kaydet(kart_id):
     c.execute('INSERT INTO kayitlar (kart_id, personel_adi, tarih, saat, tip) VALUES (?,?,?,?,?)',
               (kart_id, ad, tarih, saat, tip))
     conn.commit()
-    print(f'{tip}: {ad} - {tarih} {saat}')
+    print(f'{tip}: {ad} - {tarih} {saat}', flush=True)
     emoji = "✅" if tip == "GIRIS" else "🚪"
     telegram_bildirim(f"{emoji} {ad}\n📋 {tip}\n🕐 {saat}\n📅 {tarih}")
     try:
@@ -127,16 +129,42 @@ def kaydet(kart_id):
     except:
         pass
 
-print('Puantaj sistemi başladı...')
-cihaz = okuyucu_bul()
-if cihaz is None:
-    print('RFID okuyucu bulunamadı!')
-else:
-    print(f'Okuyucu: {cihaz.name}')
+def okuyucu_bul_guvenli():
+    try:
+        return okuyucu_bul()
+    except Exception:
+        return None
+
+def okuyucu_bekle(sure=None):
+    bitis = time.time() + sure if sure else None
     while True:
-        try:
-            kart_id = kart_oku(cihaz)
-            if kart_id:
-                kaydet(kart_id)
-        except Exception as e:
-            print(f'Hata: {e}')
+        cihaz = okuyucu_bul_guvenli()
+        if cihaz is not None:
+            return cihaz
+        if bitis and time.time() >= bitis:
+            return None
+        time.sleep(2)
+
+print('Puantaj sistemi başladı...', flush=True)
+cihaz = okuyucu_bekle()
+print(f'Okuyucu: {cihaz.name}', flush=True)
+hata_sayac = 0
+while True:
+    try:
+        kart_id = kart_oku(cihaz)
+        hata_sayac = 0
+        if kart_id:
+            kaydet(kart_id)
+    except OSError as e:
+        print(f'Okuyucu bağlantısı koptu: {e}', flush=True)
+        cihaz = okuyucu_bekle(30)
+        if cihaz is None:
+            telegram_bildirim('⚠️ RFID okuyucu 30 saniyedir bağlı değil')
+            cihaz = okuyucu_bekle()
+            telegram_bildirim('✅ RFID okuyucu yeniden bağlandı')
+        print(f'Okuyucu hazır: {cihaz.name}', flush=True)
+    except Exception as e:
+        hata_sayac += 1
+        if hata_sayac <= 5:
+            print(f'Hata: {e}', flush=True)
+        time.sleep(1)
